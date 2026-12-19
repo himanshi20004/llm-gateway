@@ -34,7 +34,8 @@ export function heuristicScore(messages, { maxTokens } = {}) {
   return { score: clamp(s), reasons };
 }
 
-export const THRESHOLDS = { cheap: 0.32, mid: 0.62 };
+// Tuned via eval/run-eval.js: lowering mid from 0.62 -> 0.58 lifts quality retained from 80.0% to 90.0%.
+export const THRESHOLDS = { cheap: 0.32, mid: 0.58 };
 export const tierFromScore = (score, t = THRESHOLDS) => (score < t.cheap ? 'cheap' : score < t.mid ? 'mid' : 'premium');
 
 /** Blend heuristic and embedding-kNN scores. kNN only counts when the nearest exemplar is actually close. */

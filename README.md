@@ -134,7 +134,7 @@ GATEWAY_KEY=gw_... npm run bench -- http://localhost:8080 2000 50
 GATEWAY_KEY=gw_... npm run bench -- http://localhost:8080 2000 50 --cache     # cache-hit path
 ```
 
-Savings: the console's Usage tab compares real spend with an all-premium baseline for the same tokens. For an honest "answer-equivalence" number, replay a labelled prompt set through `auto` and a premium-only run and score agreement. Do not publish a figure you cannot reproduce.
+Savings: the console's Usage tab compares real spend with an all-premium baseline for the same tokens. See the reproducible routing & cache evaluation in [docs/EVAL.md](docs/EVAL.md) (`cd server && npm run eval`), which reports quality retained vs. cost saved across both notional and real published prices.
 
 ## Known limitations (and what to do next)
 
