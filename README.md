@@ -71,15 +71,14 @@ Costs shown in the console are **notional**: free models cost $0, so `catalog.js
 
 ## Quickstart
 
-Prerequisites (all free): Node.js 20+, Docker Desktop (or Docker Engine), and a free Groq key and/or [Ollama](https://ollama.com).
+Prerequisites (all free): Node.js 20+, MongoDB & Redis (free cloud via MongoDB Atlas + Upstash, or local Docker), and a free Groq key (or leave empty to use the built-in mock provider in dev).
 
 ```bash
 # 1. Server
 cd server
 npm install
 npm run setup               # creates ../.env with generated secrets, prints your admin key
-#    then edit ../.env: paste GROQ_API_KEY=... (and/or set ENABLE_OLLAMA=true after `ollama pull ...`)
-docker compose -f ../docker-compose.yml up -d mongo redis
+#    then edit ../.env: set MONGO_URI, REDIS_URL, and GROQ_API_KEY (optional)
 npm run seed                # creates a demo tenant, prints its API key ONCE
 npm run dev                 # http://localhost:8080
 
@@ -113,19 +112,18 @@ ENABLE_OLLAMA=false ENABLE_MOCK=true MOCK_FAIL_MODELS=mock:cheap npm run dev    
 | Threat | Control | Where |
 |---|---|---|
 | Stolen database leaks API keys | Only an HMAC-SHA256 (with server pepper) of the 256-bit secret is stored; plaintext shown once | `lib/crypto.js`, `services/admin.js` |
-| Key guessing / timing attacks | Constant-time compare, hash computed even for unknown key ids, per-IP limit on the auth path | `middleware/auth.js` |
-| Weak or missing secrets | Zod-validated config; process exits on bad secrets | `config.js` |
-| NoSQL injection | zod validation + `sanitizeFilter` + ObjectId regex | `db/mongo.js`, `routes/admin.js` |
+| Key guessing / timing attacks | Constant-time compare, hash computed even for unknown key ids, per-IP limit on the auth path | `routes/auth.js` |
+| Weak or missing secrets | Zod-validated config; process exits on bad secrets | `config/config.js` |
+| NoSQL injection | zod validation + `sanitizeFilter` + ObjectId regex | `lib/mongo.js`, `routes/admin.js` |
 | Prototype pollution via `model` | `Object.hasOwn` allowlist, never `in` | `config/chains.js` |
-| Runaway spend | Atomic budget reservation priced at the dearest fallback, settled to actuals; per-tenant max tier; **fail closed** if Redis is down | `lib/redis.js`, `graph/plan.js` |
-| Cross-tenant cache leakage / poisoning | Tenant-namespaced keys, AES-GCM with tenant AAD, context-hash match (same system prompt/history), only successful completions cached | `cache/semanticCache.js` |
-| PII in cache or logs | Sensitive prompts never cached; usage logs hold only a prompt hash and counters | `security/guard.js`, `models/index.js` |
+| Runaway spend | Atomic budget reservation priced at the dearest fallback, settled to actuals; per-tenant max tier; **fail closed** if Redis is down | `lib/redis.js`, `core/plan.js` |
+| Cross-tenant cache leakage / poisoning | Tenant-namespaced keys, AES-GCM with tenant AAD, context-hash match (same system prompt/history), only successful completions cached | `core/semanticCache.js` |
+| PII in cache or logs | Sensitive prompts never cached; usage logs hold only a prompt hash and counters | `core/guard.js`, `lib/models.js` |
 | Wrong cached answer | Per-route threshold, `x-gateway-no-cache`, shadow audit of sampled hits | `services/finalize.js` |
 | Abuse / oversized input | Body limit, message/length caps, zod schemas, per-tenant RPM | `app.js`, `routes/chat.js` |
 | Provider error leakage | Generic client errors, details only in server logs | `routes/chat.js` |
 | CORS / clickjacking / sniffing | Origin allowlist, helmet defaults | `app.js` |
-| Prompt injection into the ops agent | Read-only tool allowlist, MCP writes off by default, confirm flag + cap on the one write tool | `mcp/server.js`, `agent/finops.js` |
-| Container compromise | Non-root, read-only FS, dropped capabilities, infra bound to localhost | `Dockerfile`, `docker-compose.yml` |
+| Prompt injection into the ops agent | Read-only tool allowlist, MCP writes off by default, confirm flag + cap on the one write tool | `services/mcpServer.js`, `services/finops.js` |
 
 ## Benchmarking (for your resume numbers)
 
@@ -147,4 +145,4 @@ Savings: the console's Usage tab compares real spend with an all-premium baselin
 - **Redis is the budget source of truth;** if it is wiped, rebuild counters from `UsageLog`. A reconciliation job is not included.
 - **Per-instance state:** circuit breakers and the auth cache are in-process; IP rate limits use the in-memory store (use `rate-limit-redis` for multiple instances).
 - Dashboard needs a real CSP and TLS from your reverse proxy in production; admin auth is a single shared key. Replace with SSO/RBAC for real use.
-- Verified here: the free-only provider filtering (Groq, Ollama, mock and paid-key configurations), the setup script, unit tests for hedging, breakers, classifier, crypto and embeddings pass, and every server file passes a syntax check. The full stack (Mongo, Redis, LangChain, LangGraph, MCP, React) was **not** run end to end in the authoring sandbox because it had no network for `npm install`. Pin dependency versions after your first install and run it once before relying on it.
+- **Verified end-to-end:** Live deployment verified on Render + Vercel with MongoDB Atlas, Upstash Redis, and Groq (`openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-120b`), plus GitHub Actions CI running syntax checks, unit tests, and integration tests against MongoDB 7 and Redis 7. Note that cost savings on free-tier Groq models are **simulated** using notional prices in `catalog.js`.
