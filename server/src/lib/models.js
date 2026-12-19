@@ -49,6 +49,8 @@ const UsageLog = new Schema({
   ttftMs: Number,
   totalMs: Number,
   promptHash: String,
+  team: String,
+  project: String,
   flags: [String],
 });
 UsageLog.index({ tenantId: 1, ts: -1 });

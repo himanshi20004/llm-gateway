@@ -55,6 +55,8 @@ const schema = z
     IDLE_TIMEOUT_MS: z.coerce.number().int().default(20000),
     DEFAULT_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.2),
     BLOCK_INJECTION: bool.default('false'),
+    PII_REDACT: bool.default('true'),
+    BUDGET_WEBHOOK_URL: z.string().url().optional(),
 
     MAX_BODY_KB: z.coerce.number().int().default(256),
     MAX_MESSAGES: z.coerce.number().int().default(100),

@@ -53,6 +53,7 @@ export const getBreaker = (id) => {
   if (!registry.has(id)) registry.set(id, new CircuitBreaker());
   return registry.get(id);
 };
+export const getBreakers = () => [...registry.entries()].map(([id, b]) => [id, b.state]);
 
 export function report(cand, kind) {
   const b = getBreaker(cand.id);

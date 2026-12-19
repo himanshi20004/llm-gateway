@@ -1,0 +1,13 @@
+{
+  "title": "Cost-Aware LLM Gateway",
+  "schemaVersion": 39,
+  "panels": [
+    { "type": "stat", "title": "Total Requests", "targets": [{ "expr": "sum(llmgw_requests_total)" }] },
+    { "type": "stat", "title": "Total Savings (USD)", "targets": [{ "expr": "llmgw_saved_micros_total / 1000000" }] },
+    { "type": "stat", "title": "PII Redactions (DPDP)", "targets": [{ "expr": "sum(llmgw_pii_redactions_total)" }] },
+    { "type": "stat", "title": "Hedged Wins", "targets": [{ "expr": "llmgw_hedged_wins_total" }] },
+    { "type": "timeseries", "title": "TTFT p95 (ms)", "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(llmgw_ttft_ms_bucket[5m])) by (le))" }] },
+    { "type": "timeseries", "title": "Requests by Tier & Cache", "targets": [{ "expr": "sum(rate(llmgw_requests_total[5m])) by (tier, cache)" }] },
+    { "type": "table", "title": "Circuit Breaker States", "targets": [{ "expr": "llmgw_breaker_state" }] }
+  ]
+}

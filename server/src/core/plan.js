@@ -2,7 +2,7 @@ import { StateGraph, Annotation, START, END } from '@langchain/langgraph';
 import { config } from '../config/config.js';
 import { CATALOG, TIERS, tierRank, cost, estTokens } from '../config/catalog.js';
 import { CHAINS, chainForModel, isAvailable } from '../config/chains.js';
-import { hasSensitive, injectionSignals } from './guard.js';
+import { hasSensitive, injectionSignals, redactMessages } from './guard.js';
 import { heuristicScore, blend, tierFromScore, lastUser } from './classifier.js';
 import { knnScore, EXEMPLARS } from './knn.js';
 import { embed, embedMany, embedderId } from './embedder.js';
@@ -32,14 +32,25 @@ async function getBank() {
 
 async function guard(s) {
   const text = s.req.messages.map((m) => m.content).join('\n');
-  const signals = { sensitive: hasSensitive(text), injection: injectionSignals(text) };
-  if (config.BLOCK_INJECTION && signals.injection.length) return { signals, ...reject(400, 'policy_violation', 'Request blocked by input policy.') };
-  return { signals };
+  const sensitive = hasSensitive(text);
+  const injection = injectionSignals(text);
+  let req = s.req;
+  let redactedCount = 0;
+  let piiTypes = [];
+  if (config.PII_REDACT && sensitive) {
+    const r = redactMessages(s.req.messages);
+    req = { ...s.req, messages: r.messages };
+    redactedCount = r.count;
+    piiTypes = r.types;
+  }
+  const signals = { sensitive, injection, redactedCount, piiTypes };
+  if (config.BLOCK_INJECTION && injection.length) return { req, signals, ...reject(400, 'policy_violation', 'Request blocked by input policy.') };
+  return { req, signals };
 }
 
 const cacheEligible = (s) =>
   config.CACHE_ENABLED && s.tenant.cacheEnabled && !s.req.noCache && !s.signals.sensitive &&
-  s.req.temperature <= 0.3 && s.req.messages.at(-1).role === 'user';
+  !s.req.tools?.length && s.req.temperature <= 0.3 && s.req.messages.at(-1).role === 'user';
 
 // Step 1: exact match costs one Redis GET and no embedding.
 async function exact(s) {

@@ -5,6 +5,8 @@ import { CircuitBreaker, isRetryable } from '../src/core/breaker.js';
 import { heuristicScore, tierFromScore } from '../src/core/classifier.js';
 import { localEmbed, cosine, encodeVec, decodeVec } from '../src/core/embeddings.js';
 import { newApiKey, parseApiKey, hashSecret, encrypt, decrypt, safeEqual } from '../src/lib/crypto.js';
+import { redactPII, hasSensitive } from '../src/core/guard.js';
+import { recordRequest, renderPrometheus } from '../src/lib/metrics.js';
 
 const sleep = (ms, sig) => new Promise((res, rej) => {
   const t = setTimeout(res, ms);
@@ -138,4 +140,27 @@ test('AES-GCM: round trip, tamper and wrong-tenant AAD both fail', () => {
   assert.throws(() => decrypt(c, key, 'tenantB'));
   const bad = Buffer.from(c, 'base64'); bad[bad.length - 1] ^= 1;
   assert.throws(() => decrypt(bad.toString('base64'), key, 'tenantA'));
+});
+
+test('DPDP guard: redacts Aadhaar, PAN, UPI, email, and API keys before LLM egress', () => {
+  const raw = 'Aadhaar 1234 5678 9012, PAN ABCDE1234F, UPI rahul@okaxis, mail a@b.co, key gsk_123456789012345678901234';
+  assert.equal(hasSensitive(raw), true);
+  const res = redactPII(raw);
+  assert.equal(res.count, 5);
+  assert.ok(res.text.includes('[REDACTED_AADHAAR]'));
+  assert.ok(res.text.includes('[REDACTED_PAN]'));
+  assert.ok(res.text.includes('[REDACTED_UPI]'));
+  assert.ok(res.text.includes('[REDACTED_EMAIL]'));
+  assert.ok(res.text.includes('[REDACTED_API_KEY]'));
+  assert.equal(res.text.includes('1234 5678 9012'), false);
+  assert.equal(res.text.includes('ABCDE1234F'), false);
+});
+
+test('Prometheus metrics: records requests, PII redactions, and renders text format', () => {
+  recordRequest({ tier: 'cheap', cache: 'miss', status: 'ok', ttftMs: 120, costMicros: 50, baselineMicros: 500, piiTypes: ['pan'] });
+  const out = renderPrometheus();
+  assert.ok(out.includes('llmgw_requests_total{tier="cheap",cache="miss",status="ok"} 1'));
+  assert.ok(out.includes('llmgw_pii_redactions_total{type="pan"} 1'));
+  assert.ok(out.includes('llmgw_saved_micros_total 450'));
+  assert.ok(out.includes('llmgw_ttft_ms_bucket{le="250"}'));
 });

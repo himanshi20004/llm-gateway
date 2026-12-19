@@ -31,12 +31,17 @@ const chunkText = (c) =>
   typeof c.content === 'string' ? c.content : (c.content ?? []).map((p) => (p?.type === 'text' ? p.text : '')).join('');
 
 async function buildModel(cand, req) {
+  const modelKwargs = {
+    ...(req.responseFormat ? { response_format: req.responseFormat } : {}),
+    ...(req.tools?.length ? { tools: req.tools, ...(req.toolChoice ? { tool_choice: req.toolChoice } : {}) } : {}),
+  };
   const common = {
     model: cand.model,
     maxRetries: 0, // retries are the gateway's job (failover/hedging), not the SDK's
     timeout: 60_000,
     maxTokens: req.maxTokens,
     ...(req.temperatureExplicit ? { temperature: req.temperature } : {}), // never force a param some models reject
+    ...(Object.keys(modelKwargs).length ? { modelKwargs } : {}),
   };
   if (cand.provider === 'openai') {
     const { ChatOpenAI } = await import('@langchain/openai');

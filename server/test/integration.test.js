@@ -122,6 +122,19 @@ if (!RUN) {
     assert.equal(c2.status, 200);
     assert.equal(c2.headers.get('x-gateway-cache'), 'hit-exact');
 
+    // 4.5 Embeddings & Prometheus /metrics
+    const embRes = await fetch(`${baseUrl}/v1/embeddings`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ input: ['hello world', 'second input'] }),
+    });
+    assert.equal(embRes.status, 200);
+    const embJson = await embRes.json();
+    assert.equal(embJson.data.length, 2);
+
+    const metRes = await fetch(`${baseUrl}/metrics`);
+    assert.equal(metRes.status, 200);
+    assert.ok((await metRes.text()).includes('llmgw_requests_total'));
+
     // 5. Exhaust budget -> 402
     await svc.updateTenant(tenant.id, { monthlyBudgetUsd: 0 });
     await redis.del(`rl:${tenant.id}`);

@@ -15,7 +15,7 @@ const open = (s, tenantId) => {
 };
 
 export const cacheContext = (creq) =>
-  sha256(JSON.stringify([creq.model, creq.messages.slice(0, -1), Math.round((creq.temperature ?? 0.2) * 10)]));
+  sha256(JSON.stringify([creq.model, creq.messages.slice(0, -1), Math.round((creq.temperature ?? 0.2) * 10), creq.responseFormat ?? null]));
 
 const exactKey = (t, ctx, text) => `ec:${t}:${sha256(`${ctx}\n${text}`)}`;
 const listKey = (t, eid, ctx) => `sc:${t}:${eid}:${ctx}`;

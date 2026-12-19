@@ -9,6 +9,7 @@ import { plan } from '../core/plan.js';
 import { hedgedStream } from '../core/hedge.js';
 import { isRetryable, getBreaker, report } from '../core/breaker.js';
 import { openStream } from '../core/providers.js';
+import { embedMany, embedderId } from '../core/embedder.js';
 import { finalize, finalizeCacheHit, auditCacheHit } from '../services/finalize.js';
 
 export const chatRouter = Router();
@@ -20,16 +21,24 @@ const ChatSchema = z.object({
   stream: z.boolean().default(false),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().min(1).max(config.MAX_OUTPUT_TOKENS).optional(),
-}); // unknown fields (tools, n, top_p...) are stripped, not forwarded
+  response_format: z.object({ type: z.enum(['text', 'json_object', 'json_schema']) }).passthrough().optional(),
+  tools: z.array(z.record(z.any())).max(64).optional(),
+  tool_choice: z.union([z.string(), z.record(z.any())]).optional(),
+});
 
-const normalize = (b, noCache) => ({
+const normalize = (b, req) => ({
   model: b.model,
   messages: b.messages.map((m) => ({ role: m.role, content: m.content.replaceAll('\u0000', '') })),
   stream: b.stream,
   temperature: b.temperature ?? config.DEFAULT_TEMPERATURE,
   temperatureExplicit: b.temperature !== undefined,
   maxTokens: b.max_tokens ?? Math.min(1024, config.MAX_OUTPUT_TOKENS),
-  noCache: noCache === '1',
+  responseFormat: b.response_format,
+  tools: b.tools,
+  toolChoice: b.tool_choice,
+  noCache: req.header('x-gateway-no-cache') === '1',
+  team: req.header('x-gateway-team')?.slice(0, 64),
+  project: req.header('x-gateway-project')?.slice(0, 64),
 });
 
 const chunk = (id, created, model, delta, finish = null) =>
@@ -46,13 +55,35 @@ const sseInit = (res, headers) => {
 };
 const sse = (res, obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 const slices = (s, n) => { const o = []; for (let i = 0; i < s.length; i += n) o.push(s.slice(i, i + n)); return o; };
-const meta = (tier, model, cache, hedged, planMs) => ({
+const meta = (tier, model, cache, hedged, planMs, redactedCount = 0) => ({
   'x-gateway-tier': tier, 'x-gateway-model': model, 'x-gateway-cache': cache, 'x-gateway-hedged': hedged ? '1' : '0',
+  'x-gateway-pii-redacted': String(redactedCount),
   'server-timing': `plan;dur=${planMs.toFixed(1)}`,
 });
 
 chatRouter.get('/models', authenticate, (req, res) => {
   res.json({ object: 'list', data: ['auto', ...TIERS, ...Object.keys(CATALOG).filter(isAvailable)].map((id) => ({ id, object: 'model' })) });
+});
+
+const EmbedSchema = z.object({
+  input: z.union([z.string().min(1).max(50_000), z.array(z.string().min(1).max(50_000)).min(1).max(64)]),
+  model: z.string().optional(),
+});
+
+chatRouter.post('/embeddings', authenticate, rateLimitTenant, async (req, res, next) => {
+  const parsed = EmbedSchema.safeParse(req.body);
+  if (!parsed.success) return sendError(res, req, 400, 'invalid_request', 'Invalid embeddings input.');
+  try {
+    const inputs = Array.isArray(parsed.data.input) ? parsed.data.input : [parsed.data.input];
+    const vecs = await embedMany(inputs);
+    const tokens = inputs.reduce((n, s) => n + Math.ceil(s.length / 4), 0);
+    res.json({
+      object: 'list',
+      data: vecs.map((v, index) => ({ object: 'embedding', index, embedding: Array.from(v) })),
+      model: parsed.data.model || embedderId,
+      usage: { prompt_tokens: tokens, total_tokens: tokens },
+    });
+  } catch (e) { next(e); }
 });
 
 chatRouter.post('/chat/completions', authenticate, rateLimitTenant, async (req, res, next) => {
@@ -61,7 +92,7 @@ chatRouter.post('/chat/completions', authenticate, rateLimitTenant, async (req, 
     const msg = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ');
     return sendError(res, req, 400, 'invalid_request', msg);
   }
-  const creq = normalize(parsed.data, req.header('x-gateway-no-cache'));
+  const creq = normalize(parsed.data, req);
   const t0 = performance.now();
   let state;
   try { state = await plan(creq, req.tenant); } catch (e) {
@@ -107,13 +138,13 @@ async function serveLive({ req, res, creq, state, t0, planMs, id, created }) {
     for await (const ev of hedgedStream({
       candidates: state.decision.chain, signal: ac.signal,
       hedgeAfterMs: config.HEDGE_AFTER_MS, idleMs: config.IDLE_TIMEOUT_MS,
-      start: (c, sig) => openStream(c, creq, sig),
+      start: (c, sig) => openStream(c, state.req ?? creq, sig),
       allow: (c) => getBreaker(c.id).allow(), report, isRetryable,
     })) {
       if (ev.type === 'start') {
         Object.assign(out, { cand: ev.candidate, hedged: ev.hedged, ttftMs: ev.ttftMs });
         if (creq.stream) {
-          sseInit(res, meta(state.decision.tier, ev.candidate.model, state.cache?.eligible ? 'miss' : 'bypass', ev.hedged, planMs));
+          sseInit(res, meta(state.decision.tier, ev.candidate.model, state.cache?.eligible ? 'miss' : 'bypass', ev.hedged, planMs, state.signals?.redactedCount));
           sse(res, chunk(id, created, ev.candidate.model, { role: 'assistant', content: '' }));
         }
       } else {
@@ -146,6 +177,6 @@ async function serveLive({ req, res, creq, state, t0, planMs, id, created }) {
     res.write('data: [DONE]\n\n');
     return res.end();
   }
-  res.set(meta(state.decision.tier, out.cand.model, state.cache?.eligible ? 'miss' : 'bypass', out.hedged, planMs))
+  res.set(meta(state.decision.tier, out.cand.model, state.cache?.eligible ? 'miss' : 'bypass', out.hedged, planMs, state.signals?.redactedCount))
     .json(completion(id, created, out.cand.model, out.text, { in: acct.inTok, out: acct.outTok }, gw));
 }

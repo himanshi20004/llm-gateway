@@ -9,6 +9,7 @@ import { config } from './config/config.js';
 import { logger } from './lib/logger.js';
 import { redis } from './lib/redis.js';
 import { sendError } from './lib/http.js';
+import { renderPrometheus } from './lib/metrics.js';
 import { adminAuth } from './routes/auth.js';
 import { chatRouter } from './routes/chat.js';
 import { adminRouter } from './routes/admin.js';
@@ -23,8 +24,8 @@ export function buildApp() {
   app.use(cors({
     origin: (o, cb) => cb(null, !o || origins.includes(o)), // allowlist, never "*"
     methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    allowedHeaders: ['content-type', 'authorization', 'x-admin-key', 'x-gateway-no-cache'],
-    exposedHeaders: ['x-request-id', 'x-gateway-tier', 'x-gateway-model', 'x-gateway-cache', 'x-gateway-hedged', 'server-timing'],
+    allowedHeaders: ['content-type', 'authorization', 'x-admin-key', 'x-gateway-no-cache', 'x-gateway-team', 'x-gateway-project'],
+    exposedHeaders: ['x-request-id', 'x-gateway-tier', 'x-gateway-model', 'x-gateway-cache', 'x-gateway-hedged', 'x-gateway-pii-redacted', 'server-timing'],
     maxAge: 600,
   }));
   app.use(pinoHttp({
@@ -35,6 +36,7 @@ export function buildApp() {
   app.use(express.json({ limit: `${config.MAX_BODY_KB}kb` }));
 
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
+  app.get('/metrics', (_req, res) => res.type('text/plain; version=0.0.4').send(renderPrometheus()));
   app.get('/readyz', async (_req, res) => {
     const ok = mongoose.connection.readyState === 1 && (await redis.ping().then(() => true, () => false));
     res.status(ok ? 200 : 503).json({ ok });
