@@ -6,6 +6,17 @@ An OpenAI-compatible gateway that sits between your apps and LLM providers and e
 
 Stack: Node.js + Express, MongoDB (Mongoose), Redis (Lua), React dashboard. LangChain provider adapters, a LangGraph decision pipeline, and an MCP server (+ a LangGraph FinOps agent that uses it).
 
+## Why This vs. LiteLLM / Portkey / Helicone?
+
+| Capability | Generic Proxies (LiteLLM / Helicone) | Cost-Aware LLM Gateway |
+|---|---|---|
+| **DPDP-Ready PII Redaction** | Optional plugins / paid tiers | **Built-in by default** (`PII_REDACT=true`): masks Aadhaar, PAN, UPI, and secrets *before* prompts leave to external LLMs |
+| **Provable Cost-Quality Routing** | Static fallback lists or opaque routing | **Reproducible eval harness** (`npm run eval`, [docs/EVAL.md](docs/EVAL.md)): **90.0% quality retained** at **28.9%–34.9% cost savings** |
+| **Budget & Cache Isolation** | Best-effort counters / shared cache | **Fail-closed Redis Lua** atomic reservations + **AES-256-GCM** per-tenant encrypted cache (tenant AAD) |
+| **Observability & Chargeback** | Separate paid add-ons | Native **Prometheus `/metrics`**, [Grafana dashboard](docs/grafana-dashboard.json), 80%/100% budget webhooks, and `x-gateway-team`/`project` tags |
+
+See [docs/DESIGN.md](docs/DESIGN.md) for architecture decisions and failure modes (Redis/Mongo outages, mid-stream errors, circuit breakers).
+
 ## Screenshots
 
 ### Usage & Savings Analytics
@@ -96,9 +107,9 @@ const client = new OpenAI({ baseURL: 'http://localhost:8080/v1', apiKey: 'gw_...
 const r = await client.chat.completions.create({ model: 'auto', messages: [{ role: 'user', content: 'Hi' }] });
 ```
 
-`model` can be `auto`, a tier (`cheap|mid|premium`), or a catalog id. Response headers show the decision: `x-gateway-tier`, `x-gateway-model`, `x-gateway-cache`, `x-gateway-hedged`, `server-timing`. Send `x-gateway-no-cache: 1` to bypass the cache.
+`model` can be `auto`, a tier (`cheap|mid|premium`), or a catalog id. Response headers show the decision: `x-gateway-tier`, `x-gateway-model`, `x-gateway-cache`, `x-gateway-hedged`, `x-gateway-pii-redacted`, `server-timing`. Send `x-gateway-no-cache: 1` to bypass the cache, and `x-gateway-team` / `x-gateway-project` for chargeback tags.
 
-Not supported (by design, to keep the surface small): tool calls, multimodal content arrays, `n > 1`. Unknown fields are ignored.
+Supported OpenAI-compatible endpoints: `POST /v1/chat/completions` (including `stream`, `response_format`, `tools`, `tool_choice`), `POST /v1/embeddings`, `GET /v1/models`, plus `GET /metrics` (Prometheus) and `GET /readyz`. Not supported: multimodal content arrays and `n > 1`.
 
 ## Demo the resilience features (mock provider)
 
@@ -142,7 +153,7 @@ Savings: the console's Usage tab compares real spend with an all-premium baselin
 - **Hashing embedder is lexical.** It catches near-duplicates only. Use `EMBEDDINGS=openai` for semantic matching, and tune `CACHE_THRESHOLD` against your own data.
 - **Cache search is a bounded linear scan** (50 entries per context). At scale use Atlas Vector Search or RediSearch HNSW.
 - **No mid-stream failover.** Once tokens reach the client, a failure is surfaced as an SSE error event.
-- **Redis is the budget source of truth;** if it is wiped, rebuild counters from `UsageLog`. A reconciliation job is not included.
+- **Redis is the budget source of truth;** if it is wiped, run `cd server && npm run reconcile` to rebuild monthly spend counters from MongoDB `UsageLog`.
 - **Per-instance state:** circuit breakers and the auth cache are in-process; IP rate limits use the in-memory store (use `rate-limit-redis` for multiple instances).
 - Dashboard needs a real CSP and TLS from your reverse proxy in production; admin auth is a single shared key. Replace with SSO/RBAC for real use.
 - **Verified end-to-end:** Live deployment verified on Render + Vercel with MongoDB Atlas, Upstash Redis, and Groq (`openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-120b`), plus GitHub Actions CI running syntax checks, unit tests, and integration tests against MongoDB 7 and Redis 7. Note that cost savings on free-tier Groq models are **simulated** using notional prices in `catalog.js`.
